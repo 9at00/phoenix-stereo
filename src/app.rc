@@ -1,16 +1,19 @@
+#include "version.h"
 1 ICON "app.ico"
 1 24 "app.manifest"
+100 RCDATA "Tajawal-Bold.ttf"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION VER_MAJOR,VER_MINOR,VER_PATCH,0
+PRODUCTVERSION VER_MAJOR,VER_MINOR,VER_PATCH,0
 BEGIN
   BLOCK "StringFileInfo" BEGIN BLOCK "040904B0" BEGIN
-    VALUE "FileDescription", "Phoenix Stereo Patcher (unofficial)"
-    VALUE "FileVersion", "1.0"
-    VALUE "LegalCopyright", "yvq & fy5"
+    VALUE "CompanyName", "9at"
+    VALUE "FileDescription", "Phoenix Stereo"
+    VALUE "FileVersion", VER_STR
+    VALUE "LegalCopyright", "made by 9at"
     VALUE "OriginalFilename", "phoenix-stereo.exe"
-    VALUE "ProductName", "Phoenix Stereo Patcher"
-    VALUE "ProductVersion", "1.0"
+    VALUE "ProductName", "Phoenix Stereo"
+    VALUE "ProductVersion", VER_STR
   END END
   BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x409, 1200 END
 END

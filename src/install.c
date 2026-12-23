@@ -147,8 +147,9 @@ int patch_target(const target *t, engine_options opt, log_fn log)
         if (!from_bak) DeleteFileW(bak);
     } else {
         ok = 1;
-        if (r.skipped) snprintf(line, sizeof line, "%s: patched, %d minor raw fix(es) not in this build", name, r.skipped);
-        else snprintf(line, sizeof line, "%s: patched, stereo %d kbps%s", name, opt.bitrate / 1000, opt.raw ? " + raw audio" : "");
+        if (r.skipped) snprintf(line, sizeof line, "%s: patched, %d optional voice fix(es) missing in this build", name, r.skipped);
+        else snprintf(line, sizeof line, "%s: patched, %s %d kbps cx%d%s", name, opt.channels == 1 ? "mono" : "stereo",
+                      opt.bitrate / 1000, opt.complexity, engine_is_raw(&opt) ? " + raw audio" : "");
     }
     log(line);
     free(d);

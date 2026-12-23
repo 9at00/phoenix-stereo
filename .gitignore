@@ -1,1 +1,22 @@
+# build artifacts
+obj/
 dist/
+
+# local secrets
+src/update_token*
+
+# updater temp files & misc
+*.new
+*.old
+*.part
+*.log
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# editor / OS
+.vs/
+.idea/
+Thumbs.db
+desktop.ini

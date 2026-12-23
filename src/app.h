@@ -4,10 +4,14 @@
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 #include "engine.h"
+#include "version.h"
 
 #define APP_NAME    L"phoenix-stereo"
-#define APP_VERSION "1.0"
+#define APP_VERSION VER_STR
 #define MAX_TARGETS 8
 
 typedef enum { ST_STOCK, ST_PATCHED, ST_MODIFIED, ST_UNREADABLE } target_state;
@@ -33,13 +37,17 @@ int  restore_target(const target *t, log_fn log);
 int  running_count(const target *t);
 int  quit_discord(const target *t);
 
-typedef struct { engine_options opt; DWORD channels; } settings;
+typedef struct { engine_options opt; DWORD channels; int lang; } settings;
 settings load_settings(void);
 void     save_settings(const settings *s);
 int      auto_enabled(void);
 int      auto_set(int on);
+void     auto_refresh(void);
 int      watch_main(void);
 
 int  cli_main(int argc, wchar_t **argv);
 int  ui_main(HINSTANCE inst);
+#ifdef __cplusplus
+}
+#endif
 #endif

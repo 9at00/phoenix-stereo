@@ -11,6 +11,17 @@ static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v;
 static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 
+void engine_set_raw(engine_options *o, int raw)
+{
+    o->raw = raw != 0;
+    o->aec = o->krisp = o->agc = o->duck = raw ? 0 : 1;
+}
+
+int engine_is_raw(const engine_options *o)
+{
+    return !(o->aec || o->krisp || o->agc || o->duck);
+}
+
 static int parse_pe(const uint8_t *d, size_t n, image *im)
 {
     if (n < 0x400 || d[0] != 'M' || d[1] != 'Z') return 0;
@@ -120,48 +131,231 @@ static const char *const LAYOUT[] = {
 };
 #define LAYOUT_MODE "c78398370000e9030000"
 
-static const uint8_t HOOK[] = {
-  0x83, 0x79, 0x74, 0x02, 0x0f, 0x85, 0xa4, 0x00, 0x00, 0x00, 0x81, 0xb9,
-  0x94, 0x00, 0x00, 0x00, 0x80, 0xbb, 0x00, 0x00, 0x0f, 0x85, 0x94, 0x00,
-  0x00, 0x00, 0x81, 0xfa, 0xa2, 0x0f, 0x00, 0x00, 0x74, 0x35, 0x81, 0xfa,
-  0xaa, 0x0f, 0x00, 0x00, 0x74, 0x25, 0x81, 0xfa, 0xa6, 0x0f, 0x00, 0x00,
-  0x74, 0x18, 0x81, 0xfa, 0xac, 0x0f, 0x00, 0x00, 0x74, 0x10, 0x81, 0xfa,
-  0xae, 0x0f, 0x00, 0x00, 0x74, 0x08, 0x81, 0xfa, 0xb0, 0x0f, 0x00, 0x00,
-  0x75, 0x64, 0x45, 0x31, 0xc0, 0xeb, 0x5f, 0x41, 0xb8, 0x0a, 0x00, 0x00,
-  0x00, 0xeb, 0x57, 0xc7, 0x81, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0xc7, 0x41, 0x40, 0x01, 0x00, 0x00, 0x00, 0xc7, 0x41, 0x7c, 0x02,
-  0x00, 0x00, 0x00, 0xc7, 0x81, 0x80, 0x00, 0x00, 0x00, 0xba, 0x0b, 0x00,
-  0x00, 0xc7, 0x81, 0x84, 0x00, 0x00, 0x00, 0x51, 0x04, 0x00, 0x00, 0xc7,
-  0x81, 0x88, 0x00, 0x00, 0x00, 0x51, 0x04, 0x00, 0x00, 0xc7, 0x41, 0x14,
-  0x80, 0x3e, 0x00, 0x00, 0xc7, 0x81, 0x8c, 0x00, 0x00, 0x00, 0xea, 0x03,
-  0x00, 0x00, 0xc7, 0x81, 0x98, 0x37, 0x00, 0x00, 0xea, 0x03, 0x00, 0x00,
-  0x41, 0xb8, 0x44, 0x33, 0x22, 0x11, 0x89, 0x54, 0x24, 0x10, 0x4c, 0x89,
-  0x44, 0x24, 0x18, 0xe9, 0x00, 0x00, 0x00, 0x00
-};
-#define HOOK_BITRATE (sizeof HOOK - 18)
-#define HOOK_JUMP    (sizeof HOOK - 4)
-#define HOOK_RESUME  9
+/*
+ * The encoder hook is generated per patch from the chosen options. It runs in
+ * front of opus_encoder_ctl(st=rcx, request=edx, value=r8):
+ *
+ *         cmp  dword [rcx+0x74], <channels>   ; only our voice encoder
+ *         jne  out
+ *         cmp  dword [rcx+0x94], 48000
+ *         jne  out
+ *         cmp  edx, <request> / jne next / mov r8d, <value> / jmp out   (per ctl)
+ *         cmp  edx, OPUS_SET_BITRATE / jne out
+ *         mov  dword [rcx+field], <value> ...                            (encoder state)
+ *         mov  r8d, <bitrate>
+ *   out:  mov  [rsp+0x10], edx              ; the 9 prologue bytes we replaced
+ *         mov  [rsp+0x18], r8
+ *         jmp  opus_encoder_ctl+9
+ *
+ * Current discord_media_core.dll builds have no single int3 gap big enough for
+ * the whole hook, so it is built as small self-contained units that are spread
+ * over several gaps and chained with jmp.
+ */
+#define HOOK_RESUME 9
+#define HOOK_UNITS  48
+#define UNIT_MAX    24
+#define CAVE_MIN    32   /* biggest unit (19) + chaining jmp (5), rounded up */
 
-static const uint8_t MAGIC[8] = {'Y','V','Q','+','F','Y','5',1};
-#define BLOB_SIZE (sizeof HOOK + sizeof MAGIC + 5)
+#define CTL_SET_APPLICATION     4000
+#define CTL_SET_BITRATE         4002
+#define CTL_SET_MAX_BANDWIDTH   4004
+#define CTL_SET_VBR             4006
+#define CTL_SET_BANDWIDTH       4008
+#define CTL_SET_COMPLEXITY      4010
+#define CTL_SET_INBAND_FEC      4012
+#define CTL_SET_PACKET_LOSS     4014
+#define CTL_SET_DTX             4016
+#define CTL_SET_VBR_CONSTRAINT  4020
+#define CTL_SET_SIGNAL          4024
+#define CTL_SET_LSB_DEPTH       4036
+#define CTL_SET_PREDICTION_OFF  4042
+#define OPUS_MODE_CELT_ONLY     1002
 
-static uint32_t find_cave(const uint8_t *d, const image *im, uint32_t need)
+enum { FIX_NONE, FIX_OUT, FIX_RESUME };
+typedef struct { uint8_t b[UNIT_MAX]; uint8_t n, fix_at, fix; } hook_unit;
+typedef struct { hook_unit u[HOOK_UNITS]; int n, out; } hook_code;
+
+static hook_unit *u_new(hook_code *h) { hook_unit *u = &h->u[h->n++]; memset(u, 0, sizeof *u); return u; }
+static void u8(hook_unit *u, uint8_t v) { u->b[u->n++] = v; }
+static void u32le(hook_unit *u, uint32_t v) { wr32(u->b + u->n, v); u->n += 4; }
+static void u_rel(hook_unit *u, int kind) { u->fix = (uint8_t)kind; u->fix_at = u->n; u32le(u, 0); }
+static void u_jne_out(hook_unit *u) { u8(u, 0x0f); u8(u, 0x85); u_rel(u, FIX_OUT); }
+static void u_cmp_edx(hook_unit *u, uint32_t v) { u8(u, 0x81); u8(u, 0xfa); u32le(u, v); }
+static void u_mov_r8d(hook_unit *u, uint32_t v) { u8(u, 0x41); u8(u, 0xb8); u32le(u, v); }
+
+static void h_override(hook_code *h, uint32_t request, uint32_t value)
 {
-    uint32_t end = im->text_off + im->text_len, run = 0;
-    for (uint32_t i = im->text_off; i < end; i++) {
-        run = d[i] == 0xcc ? run + 1 : 0;
-        uint32_t start = (i + 1 - run + 15) & ~15u;
-        if (run < need || start + need > i + 1) continue;
-        uint32_t a = start - im->text_off + im->text_rva, b = a + need;
-        int owned = 0;
-        for (uint32_t k = 0; k < im->pdata_count && !owned; k++) {
-            const uint8_t *f = d + im->pdata_off + k * 12;
-            owned = rd32(f) < b && rd32(f + 4) > a;
-        }
-        if (!owned) return start;
-        run = 0;
+    hook_unit *u = u_new(h);
+    u_cmp_edx(u, request);
+    u8(u, 0x75); u8(u, 11);          /* jne over the next 11 bytes */
+    u_mov_r8d(u, value);
+    u8(u, 0xe9); u_rel(u, FIX_OUT);
+}
+
+static void h_field(hook_code *h, uint32_t off, uint32_t v)
+{
+    hook_unit *u = u_new(h);
+    u8(u, 0xc7); u8(u, 0x81); u32le(u, off); u32le(u, v);
+}
+
+static int max_bw_code(int idx)
+{
+    /* OPUS_SET_MAX_BANDWIDTH has no "auto": auto means no cap */
+    return idx == BW_AUTO_IDX ? OPUSCTL_BW_FULLBAND : engine_opt_bw_code(idx);
+}
+
+static void build_hook(hook_code *h, const engine_options *o)
+{
+    const uint32_t bw = (uint32_t)engine_opt_bw_code(o->bandwidth);
+    const uint32_t mbw = (uint32_t)max_bw_code(o->max_bandwidth);
+    const uint32_t sig = (uint32_t)engine_opt_sig_code(o->signal);
+    const uint32_t app = (uint32_t)engine_opt_app_code(o->application);
+    hook_unit *u;
+
+    memset(h, 0, sizeof *h);
+    u = u_new(h);
+    u8(u, 0x83); u8(u, 0x79); u8(u, 0x74); u8(u, (uint8_t)o->channels);
+    u_jne_out(u);
+    u = u_new(h);
+    u8(u, 0x81); u8(u, 0xb9); u32le(u, 0x94); u32le(u, 48000);
+    u_jne_out(u);
+
+    h_override(h, CTL_SET_COMPLEXITY, (uint32_t)o->complexity);
+    h_override(h, CTL_SET_VBR, (uint32_t)o->vbr);
+    h_override(h, CTL_SET_INBAND_FEC, (uint32_t)o->fec);
+    h_override(h, CTL_SET_PACKET_LOSS, (uint32_t)o->packet_loss);
+    if (!o->dtx) h_override(h, CTL_SET_DTX, 0);
+    h_override(h, CTL_SET_VBR_CONSTRAINT, (uint32_t)o->vbr_constraint);
+    h_override(h, CTL_SET_MAX_BANDWIDTH, mbw);
+    h_override(h, CTL_SET_BANDWIDTH, bw);
+    h_override(h, CTL_SET_SIGNAL, sig);
+    h_override(h, CTL_SET_LSB_DEPTH, (uint32_t)o->lsb_depth);
+    h_override(h, CTL_SET_PREDICTION_OFF, (uint32_t)o->prediction_disabled);
+    h_override(h, CTL_SET_APPLICATION, app);
+
+    /* on every bitrate change, pin the encoder state too */
+    u = u_new(h);
+    u_cmp_edx(u, CTL_SET_BITRATE);
+    u_jne_out(u);
+    h_field(h, 0x98, (uint32_t)o->vbr);              /* use_vbr */
+    h_field(h, 0x40, (uint32_t)!o->vbr);             /* silk useCBR */
+    h_field(h, 0x7c, (uint32_t)o->channels);         /* force_channels */
+    h_field(h, 0x80, sig);                           /* signal_type */
+    h_field(h, 0x84, bw);                            /* user_bandwidth */
+    h_field(h, 0x88, mbw);                           /* max_bandwidth */
+    h_field(h, 0x14, 16000);                         /* silk maxInternalSampleRate */
+    h_field(h, 0x8c, OPUS_MODE_CELT_ONLY);           /* user_forced_mode */
+    h_field(h, 0x3798, OPUS_MODE_CELT_ONLY);         /* mode */
+    h_field(h, 0x9c, (uint32_t)o->vbr_constraint);   /* vbr_constraint */
+    h_field(h, 0xc0, 0);                             /* fec_config */
+    h_field(h, 0x30, (uint32_t)o->fec);              /* silk useInBandFEC */
+    h_field(h, 0x28, (uint32_t)o->packet_loss);      /* silk packetLossPercentage */
+    h_field(h, 0xac, (uint32_t)o->lsb_depth);        /* lsb_depth */
+    h_field(h, 0x50, (uint32_t)o->prediction_disabled); /* silk reducedDependency */
+    h_field(h, 0x70, app);                           /* application */
+    h_field(h, 0xc8, app);
+    u = u_new(h);
+    u_mov_r8d(u, (uint32_t)o->bitrate);
+
+    /* out: replay the replaced prologue and resume the original function */
+    h->out = h->n;
+    u = u_new(h);
+    static const uint8_t PROLOGUE[HOOK_RESUME] = {0x89,0x54,0x24,0x10, 0x4c,0x89,0x44,0x24,0x18};
+    memcpy(u->b, PROLOGUE, sizeof PROLOGUE);
+    u->n = sizeof PROLOGUE;
+    u8(u, 0xe9); u_rel(u, FIX_RESUME);
+}
+
+/* version 4: first marker written by a hook that actually applies the options */
+static const uint8_t MAGIC[8] = {'Y','V','Q','+','F','Y','5',4};
+#define MAGIC_LEN 8
+#define MAGIC_VERSION_MAX 4
+#define MARKER_DATA 40
+
+/* where each option sits after MAGIC */
+#define MK_BITRATE   8
+#define MK_RAW      12
+#define MK_CHANNELS 13
+#define MK_COMPLEX  14
+#define MK_DTX      15
+#define MK_FRAME    16
+#define MK_AEC      17
+#define MK_KRISP    18
+#define MK_AGC      19
+#define MK_DUCK     20
+#define MK_VBR      21
+#define MK_VBRC     22
+#define MK_FEC      23
+#define MK_PACKET_LOSS 24
+#define MK_BANDWIDTH 28
+#define MK_MAX_BANDWIDTH 29
+#define MK_SIGNAL   30
+#define MK_LSB_DEPTH 31
+#define MK_PRED     32
+#define MK_APP      33
+
+/* does any function in .pdata overlap [a, b) (RVAs)? the table is sorted by start */
+static int owned(const uint8_t *d, const image *im, uint32_t a, uint32_t b)
+{
+    uint32_t lo = 0, hi = im->pdata_count;
+    while (lo < hi) {   /* first entry that starts at or after b */
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (rd32(d + im->pdata_off + mid * 12) < b) lo = mid + 1; else hi = mid;
+    }
+    for (uint32_t k = lo; k-- > 0;) {
+        const uint8_t *f = d + im->pdata_off + k * 12;
+        if (rd32(f + 4) > a) return 1;
+        if (lo - k > 64) break;   /* entries do not overlap; a few steps back is plenty */
     }
     return 0;
+}
+
+/* next 16-aligned run of int3 padding at or after `from` that no function owns */
+static uint32_t next_cave(const uint8_t *d, const image *im, uint32_t from, uint32_t min, uint32_t *cap)
+{
+    uint32_t end = im->text_off + im->text_len, i = from;
+    while (i < end) {
+        if (d[i] != 0xcc) { i++; continue; }
+        uint32_t s = i;
+        while (i < end && d[i] == 0xcc) i++;
+        uint32_t start = (s + 15) & ~15u;
+        if (start >= i || i - start < min) continue;
+        uint32_t a = start - im->text_off + im->text_rva;
+        if (owned(d, im, a, a + (i - start))) continue;
+        *cap = i - start;
+        return start;
+    }
+    return 0;
+}
+
+/* writes the hook units into int3 gaps; pos receives each unit's file offset */
+static int place_hook(uint8_t *d, const image *im, const hook_code *h, uint32_t ctl, uint32_t *pos)
+{
+    uint32_t cap = 0, cur = next_cave(d, im, im->text_off, CAVE_MIN, &cap), left = cap;
+    if (!cur) return 0;
+    for (int i = 0; i < h->n; i++) {
+        const hook_unit *u = &h->u[i];
+        uint32_t need = u->n + (i + 1 < h->n ? 5u : 0u);   /* keep room to chain on */
+        if (need > left) {
+            uint32_t next = next_cave(d, im, cur + left, CAVE_MIN, &cap);
+            if (!next) return 0;
+            d[cur] = 0xe9;
+            wr32(d + cur + 1, next - (cur + 5));
+            cur = next;
+            left = cap;
+        }
+        pos[i] = cur;
+        memcpy(d + cur, u->b, u->n);
+        cur += u->n;
+        left -= u->n;
+    }
+    for (int i = 0; i < h->n; i++) {
+        const hook_unit *u = &h->u[i];
+        if (u->fix == FIX_NONE) continue;
+        uint32_t at = pos[i] + u->fix_at, to = u->fix == FIX_OUT ? pos[h->out] : ctl + HOOK_RESUME;
+        wr32(d + at, to - (at + 4));
+    }
+    return 1;
 }
 
 static void fill(uint8_t *p, const uint8_t *src, int len, int total)
@@ -179,10 +373,69 @@ static void always_jump(uint8_t *p)
 
 static int64_t find_magic(const uint8_t *d, const image *im)
 {
-    uint32_t end = im->text_off + im->text_len - (uint32_t)sizeof MAGIC - 5;
-    for (uint32_t i = im->text_off; i < end; i++)
-        if (d[i] == 'Y' && !memcmp(d + i, MAGIC, sizeof MAGIC)) return i;
+    uint32_t end = im->text_off + im->text_len - MAGIC_LEN - MARKER_DATA;
+    for (uint32_t i = im->text_off; i < end; i++) {
+        if (d[i] == 'Y' && !memcmp(d + i, MAGIC, MAGIC_LEN - 1) && (d[i + 7] <= MAGIC_VERSION_MAX)) return i;
+    }
     return -1;
+}
+
+static void normalize_options(engine_options *o)
+{
+    if (o->bitrate < MIN_BITRATE) o->bitrate = MIN_BITRATE;
+    if (o->bitrate > MAX_BITRATE) o->bitrate = MAX_BITRATE;
+    if (o->channels != 1) o->channels = 2;
+    if (o->complexity < 0) o->complexity = 0;
+    if (o->complexity > 10) o->complexity = 10;
+    o->dtx = !!o->dtx;
+    o->frame_ms = FRAME_MS_FIXED;
+    o->aec = !!o->aec;
+    o->krisp = !!o->krisp;
+    o->agc = !!o->agc;
+    o->duck = !!o->duck;
+    o->vbr = !!o->vbr;
+    o->vbr_constraint = !!o->vbr_constraint;
+    o->fec = !!o->fec;
+    if (o->packet_loss < 0) o->packet_loss = 0;
+    if (o->packet_loss > 100) o->packet_loss = 100;
+    if (o->bandwidth < BW_AUTO_IDX || o->bandwidth > BW_FB_IDX) o->bandwidth = BW_FB_IDX;
+    if (o->max_bandwidth < BW_AUTO_IDX || o->max_bandwidth > BW_FB_IDX) o->max_bandwidth = BW_FB_IDX;
+    if (o->signal < SIG_AUTO_IDX || o->signal > SIG_MUSIC_IDX) o->signal = SIG_MUSIC_IDX;
+    if (o->lsb_depth < LSB_DEPTH_MIN) o->lsb_depth = LSB_DEPTH_MIN;
+    if (o->lsb_depth > LSB_DEPTH_MAX) o->lsb_depth = LSB_DEPTH_MAX;
+    o->prediction_disabled = !!o->prediction_disabled;
+    if (o->application < APP_VOIP_IDX || o->application > APP_LOWDELAY_IDX) o->application = APP_VOIP_IDX;
+    o->raw = engine_is_raw(o);
+}
+
+int engine_opt_bw_code(int idx)
+{
+    switch (idx) {
+    case BW_NARROW_IDX: return OPUSCTL_BW_NARROWBAND;
+    case BW_MED_IDX:   return OPUSCTL_BW_MEDIUMBAND;
+    case BW_WIDE_IDX:  return OPUSCTL_BW_WIDEBAND;
+    case BW_SWB_IDX:   return OPUSCTL_BW_SUPERWIDEBAND;
+    case BW_FB_IDX:    return OPUSCTL_BW_FULLBAND;
+    default:           return OPUSCTL_AUTO;
+    }
+}
+
+int engine_opt_sig_code(int idx)
+{
+    switch (idx) {
+    case SIG_VOICE_IDX: return OPUSCTL_SIG_VOICE;
+    case SIG_MUSIC_IDX: return OPUSCTL_SIG_MUSIC;
+    default:           return OPUSCTL_AUTO;
+    }
+}
+
+int engine_opt_app_code(int idx)
+{
+    switch (idx) {
+    case APP_AUDIO_IDX:   return OPUSCTL_APP_AUDIO;
+    case APP_LOWDELAY_IDX: return OPUSCTL_APP_LOWDELAY;
+    default:             return OPUSCTL_APP_VOIP;
+    }
 }
 
 int engine_marker(const uint8_t *d, size_t n, engine_options *out)
@@ -191,7 +444,43 @@ int engine_marker(const uint8_t *d, size_t n, engine_options *out)
     if (!parse_pe(d, n, &im)) return 0;
     int64_t at = find_magic(d, &im);
     if (at < 0) return 0;
-    if (out) { out->bitrate = (int)rd32(d + at + 8); out->raw = d[at + 12]; }
+    if (out) {
+        const uint8_t *m = d + at;
+        engine_options o = {0};
+        o.bitrate = (int)rd32(m + MK_BITRATE);
+        o.raw = m[MK_RAW] != 0;
+        if (m[7] >= 2) {
+            o.channels = m[MK_CHANNELS];
+            o.complexity = m[MK_COMPLEX];
+            o.dtx = m[MK_DTX];
+            o.frame_ms = m[MK_FRAME];
+            o.aec = m[MK_AEC];
+            o.krisp = m[MK_KRISP];
+            o.agc = m[MK_AGC];
+            o.duck = m[MK_DUCK];
+        } else {
+            /* version 1 only stored bitrate + raw */
+            o.channels = 2;
+            o.complexity = DEFAULT_COMPLEXITY;
+            o.dtx = 0;
+            o.frame_ms = FRAME_MS_FIXED;
+            o.aec = o.krisp = o.agc = o.duck = o.raw ? 0 : 1;
+        }
+        if (m[7] >= 3) {
+            o.vbr = m[MK_VBR] != 0;
+            o.vbr_constraint = m[MK_VBRC] != 0;
+            o.fec = m[MK_FEC] != 0;
+            o.packet_loss = (int)rd32(m + MK_PACKET_LOSS);
+            o.bandwidth = m[MK_BANDWIDTH];
+            o.max_bandwidth = m[MK_MAX_BANDWIDTH];
+            o.signal = m[MK_SIGNAL];
+            o.lsb_depth = m[MK_LSB_DEPTH];
+            o.prediction_disabled = m[MK_PRED] != 0;
+            o.application = m[MK_APP];
+        }
+        normalize_options(&o);
+        *out = o;
+    }
     return 1;
 }
 
@@ -202,6 +491,21 @@ static engine_result fail(int code, const char *what)
     return r;
 }
 
+static int need_site(int s, const engine_options *o, int all_off)
+{
+    switch (s) {
+    case S_PRE_ECHO:   return !o->aec;
+    case S_KRISP_SIDE:
+    case S_KRISP_NC:
+    case S_SIDECHAIN:  return !o->krisp;
+    case S_CFG_B:      return all_off;
+    case S_CFG_AGC2:   return !o->agc;
+    case S_DUCK_PREF:
+    case S_DUCK_CACHE: return !o->duck;
+    default:           return 1;
+    }
+}
+
 engine_result engine_patch(uint8_t *d, size_t n, engine_options opt)
 {
     image im;
@@ -209,14 +513,14 @@ engine_result engine_patch(uint8_t *d, size_t n, engine_options opt)
 
     if (!parse_pe(d, n, &im)) return fail(ENGINE_BAD_PE, "not a 64-bit dll");
     if (find_magic(d, &im) >= 0) return fail(ENGINE_ALREADY, "already patched");
-    if (opt.bitrate < MIN_BITRATE) opt.bitrate = MIN_BITRATE;
-    if (opt.bitrate > MAX_BITRATE) opt.bitrate = MAX_BITRATE;
+    normalize_options(&opt);
+    const int all_off = engine_is_raw(&opt);
 
     uint32_t end = im.text_off + im.text_len;
     int alt[S_COUNT] = {0};
     engine_result r = {ENGINE_OK, "", 0, 0};
     for (int s = 0; s < S_COUNT; s++) {
-        if (SITES[s].level && !opt.raw) continue;
+        if (!need_site(s, &opt, all_off)) continue;
         pattern p = compile(SITES[s].sig);
         int hits = find(d, im.text_off, end, &p, &at[s]);
         if (!hits && SITES[s].alt) {
@@ -241,34 +545,78 @@ engine_result engine_patch(uint8_t *d, size_t n, engine_options opt)
     }
     pattern mode = compile(LAYOUT_MODE);
     if (ctl - im.text_off < 0x800 || !find(d, ctl - 0x800, ctl, &mode, &tmp)) return fail(ENGINE_LAYOUT, "opus encoder mode");
-    uint32_t cave = find_cave(d, &im, BLOB_SIZE);
-    if (!cave) return fail(ENGINE_NO_CAVE, "no room for the encoder hook");
+    hook_code hook;
+    uint32_t pos[HOOK_UNITS], cap;
+    build_hook(&hook, &opt);
+    if (!place_hook(d, &im, &hook, ctl, pos)) return fail(ENGINE_NO_CAVE, "no room for the encoder hook");
+    uint32_t mark = next_cave(d, &im, im.text_off, MAGIC_LEN + MARKER_DATA, &cap);
+    if (!mark) return fail(ENGINE_NO_CAVE, "no room for the patch marker");
 
-    uint8_t *h = d + cave;
-    memcpy(h, HOOK, sizeof HOOK);
-    wr32(h + HOOK_BITRATE, (uint32_t)opt.bitrate);
-    wr32(h + HOOK_JUMP, ctl + HOOK_RESUME - (cave + (uint32_t)sizeof HOOK));
-    memcpy(h + sizeof HOOK, MAGIC, sizeof MAGIC);
-    wr32(h + sizeof HOOK + 8, (uint32_t)opt.bitrate);
-    h[sizeof HOOK + 12] = (uint8_t)!!opt.raw;
+    uint8_t *m = d + mark;
+    memcpy(m, MAGIC, MAGIC_LEN);
+    wr32(m + MK_BITRATE, (uint32_t)opt.bitrate);
+    m[MK_RAW]      = (uint8_t)opt.raw;
+    m[MK_CHANNELS] = (uint8_t)opt.channels;
+    m[MK_COMPLEX]  = (uint8_t)opt.complexity;
+    m[MK_DTX]      = (uint8_t)opt.dtx;
+    m[MK_FRAME]    = (uint8_t)opt.frame_ms;
+    m[MK_AEC]      = (uint8_t)opt.aec;
+    m[MK_KRISP]    = (uint8_t)opt.krisp;
+    m[MK_AGC]      = (uint8_t)opt.agc;
+    m[MK_DUCK]     = (uint8_t)opt.duck;
+    m[MK_VBR]      = (uint8_t)opt.vbr;
+    m[MK_VBRC]     = (uint8_t)opt.vbr_constraint;
+    m[MK_FEC]      = (uint8_t)opt.fec;
+    wr32(m + MK_PACKET_LOSS, (uint32_t)opt.packet_loss);
+    m[MK_BANDWIDTH] = (uint8_t)opt.bandwidth;
+    m[MK_MAX_BANDWIDTH] = (uint8_t)opt.max_bandwidth;
+    m[MK_SIGNAL]   = (uint8_t)opt.signal;
+    m[MK_LSB_DEPTH] = (uint8_t)opt.lsb_depth;
+    m[MK_PRED]     = (uint8_t)opt.prediction_disabled;
+    m[MK_APP]      = (uint8_t)opt.application;
 
     SET(ctl, HOOK_RESUME, 0xe9, 0, 0, 0, 0);
-    wr32(d + ctl + 1, cave - (ctl + 5));
+    wr32(d + ctl + 1, pos[0] - (ctl + 5));
 
-    SET(at[S_CTOR_DTX], 4, 0x45,0x31,0xff);
-    SET(at[S_LIVE_DTX], 2, 0x31,0xdb);
-    SET(at[S_FACTORY], 8, 0x41,0xb8,0x01,0,0,0);
-    d[at[S_MIC] + 0] = 2;
-    SET(at[S_DSP_CH], 3, 0x89,0xf8);
-    SET(at[S_SRC_CH], 4, 0x4c,0x89,0xc0);
-    d[at[S_CFG_EXPL] + 19] = 1;
-    d[at[S_CFG_A2] + 3] = 1;
+    if (!opt.dtx) {
+        SET(at[S_CTOR_DTX], 4, 0x45,0x31,0xff);
+        SET(at[S_LIVE_DTX], 2, 0x31,0xdb);
+    }
+
+    /* force the capture/encoder pipeline to the requested channel count */
+    if (opt.channels == 2) {
+        d[at[S_MIC] + 0] = 2;
+        SET(at[S_FACTORY], 8, 0x41,0xb8,0x01,0,0,0);
+        SET(at[S_DSP_CH], 3, 0x89,0xf8);
+        SET(at[S_SRC_CH], 4, 0x4c,0x89,0xc0);
+        d[at[S_CFG_EXPL] + 19] = 1;
+        d[at[S_CFG_A2] + 3] = 1;
+    }
     always_jump(d + at[S_CELT_COMB]);
     d[at[S_CELT_CLIP]] = 0;
 
-    if (opt.raw) {
-        always_jump(d + at[S_PRE_ECHO]);
+    /* per-stage voice processing toggles */
+    if (!opt.aec) always_jump(d + at[S_PRE_ECHO]);
+    if (!opt.krisp) {
         if (at[S_KRISP_SIDE]) SET(at[S_KRISP_SIDE], 2, 0x90);
+        always_jump(d + at[S_KRISP_NC]);
+        if (at[S_SIDECHAIN]) {
+            if (alt[S_SIDECHAIN]) SET(at[S_SIDECHAIN], 7, 0x31,0xdb);
+            else                  SET(at[S_SIDECHAIN], 8, 0x45,0x31,0xf6);
+        }
+    }
+    if (!opt.agc)
+        SET(at[S_CFG_AGC2], 5, 0xeb, (uint8_t)(d[at[S_CFG_AGC2] + 4] + 3));
+    if (!opt.duck) {
+        if (at[S_DUCK_PREF]) SET(at[S_DUCK_PREF], 5, 0xba,0x01,0,0,0);
+        if (at[S_DUCK_CACHE]) {
+            uint8_t modrm = d[at[S_DUCK_CACHE] + 2], hop = d[at[S_DUCK_CACHE] + 9];
+            SET(at[S_DUCK_CACHE], 10, 0xc6, modrm, 0x02, 0, 0x45,0x31,0xc0, 0xeb, (uint8_t)(hop + 1));
+        }
+    }
+
+    /* the old "raw audio" configuration bypass is kept for the all-off case */
+    if (all_off) {
         SET(at[S_CFG_EXPL], 16, 0xc6,0x46,0x6c,0, 0xc6,0x46,0x70,0, 0xc6,0x46,0x6e,0);
         d[at[S_CFG_A]] = 0;
         d[at[S_CFG_A2] + 8] = 0xff;
@@ -276,17 +624,6 @@ engine_result engine_patch(uint8_t *d, size_t n, engine_options opt)
         SET(at[S_CFG_B], 36, 0xc6,0x46,0x70,0, 0xc6,0x46,0x6e,0, 0xc6,0x46,0x77,0xff);
         d[at[S_CFG_B] + 36] = 0xeb;
         d[at[S_CFG_B] + 37] = over;
-        SET(at[S_CFG_AGC2], 5, 0xeb, (uint8_t)(d[at[S_CFG_AGC2] + 4] + 3));
-        always_jump(d + at[S_KRISP_NC]);
-        if (at[S_SIDECHAIN]) {
-            if (alt[S_SIDECHAIN]) SET(at[S_SIDECHAIN], 7, 0x31,0xdb);
-            else                  SET(at[S_SIDECHAIN], 8, 0x45,0x31,0xf6);
-        }
-        if (at[S_DUCK_PREF]) SET(at[S_DUCK_PREF], 5, 0xba,0x01,0,0,0);
-        if (at[S_DUCK_CACHE]) {
-            uint8_t modrm = d[at[S_DUCK_CACHE] + 2], hop = d[at[S_DUCK_CACHE] + 9];
-            SET(at[S_DUCK_CACHE], 10, 0xc6, modrm, 0x02, 0, 0x45,0x31,0xc0, 0xeb, (uint8_t)(hop + 1));
-        }
     }
     return r;
 }
