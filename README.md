@@ -7,54 +7,60 @@
 
 # Phoenix Stereo
 
-**صوت ديسكورد بجودة أعلى: ستيريو حقيقي، بتريت حتى 510 kbps، وتحكم كامل في مُرمِّز Opus.**
+**Better sounding Discord: true stereo, bitrates up to 510 kbps, and full control over the Opus encoder.**
 
 [![Download](https://img.shields.io/badge/Download-latest%20release-2ea44f?logo=github)](https://github.com/9at00/phoenix-stereo/releases/latest)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-111)
 ![Language](https://img.shields.io/badge/C%20%2F%20C%2B%2B-Win32%20%2B%20GDI%2B-111)
 
-[تحميل](#التحميل) · [المميزات](#المميزات) · [الاستخدام](#الاستخدام) · [البناء من المصدر](#البناء-من-المصدر) · [English](#english)
+[Download](#download) · [Features](#features) · [Usage](#usage) · [Build from source](#build-from-source) · [العربية](README.ar.md)
 
 </div>
 
 ---
 
-## نظرة عامة
+## Overview
 
-Phoenix Stereo تطبيق صغير لويندوز (ملف exe واحد، بدون تثبيت) يعدّل محرك الصوت في ديسكورد (`discord_media_core.dll`) عشان يرسل صوتك بأعلى جودة يدعمها Opus. يكتشف نسخ ديسكورد المثبتة تلقائيًا (Stable و PTB و Canary و Development)، ويحفظ نسخة أصلية من الملف عشان تقدر ترجع لها بضغطة زر.
+Phoenix Stereo is a small Windows app (one exe, nothing to install) that patches Discord's voice engine (`discord_media_core.dll`) so it sends your voice at the highest quality Opus supports. It finds your Discord installs by itself (Stable, PTB, Canary and Development) and keeps a copy of the original file, so you can go back with one click.
 
-## المميزات
+<div align="center">
+
+<img src="docs/app-basic.png" alt="Basic tab" width="400"> <img src="docs/app-advanced.png" alt="Advanced tab" width="400">
+
+</div>
+
+## Features
 
 | | |
 |---|---|
-| 🎧 **ستيريو حقيقي** | يحوّل مسار الالتقاط والترميز كامل إلى قناتين، أو مونو إذا تبي |
-| 📶 **بتريت مخصص** | من 64 إلى 510 kbps مع اختيار CBR أو VBR |
-| ⚙️ **تحكم كامل في Opus** | التعقيد، عرض النطاق والحد الأعلى له، نوع الإشارة، وضع التطبيق، عمق البت (LSB)، FEC، نسبة فقد الحزم، وإيقاف التنبؤ |
-| 🎙️ **معالجة الصوت** | تشغيل أو إيقاف كل مرحلة لحالها: إلغاء الصدى (AEC)، Krisp، التحكم التلقائي بالصوت (AGC)، وخفض صوت ويندوز (Ducking)، بالإضافة إلى DTX/VAD |
-| 🔁 **تطبيق تلقائي** | يعيد التعديل بنفسه بعد كل تحديث لديسكورد |
-| ⬆️ **تحديث ذاتي آمن** | يتحقق من الحجم و SHA-256 قبل تثبيت أي إصدار جديد، ويرجع للإصدار السابق إذا فشل شي |
-| ↩️ **استعادة بضغطة** | يرجّع الملف الأصلي من النسخة الاحتياطية |
-| 🌐 **عربي وإنجليزي** | واجهة كاملة مع دعم RTL وخط Tajawal مضمّن |
+| 🎧 **True stereo** | Turns the whole capture and encode path into two channels, or mono if you prefer |
+| 📶 **Custom bitrate** | 64 to 510 kbps, CBR or VBR |
+| ⚙️ **Full Opus control** | Complexity, bandwidth and its upper limit, signal type, application mode, LSB depth, FEC, packet loss, and prediction off |
+| 🎙️ **Voice processing** | Switch each stage on its own: echo cancellation (AEC), Krisp, auto gain (AGC) and Windows ducking, plus DTX/VAD |
+| 🔁 **Auto patch** | Patches again by itself after each Discord update |
+| ⬆️ **Safe self-update** | Checks size and SHA-256 before installing a new version, and goes back to the old one if anything fails |
+| ↩️ **One-click restore** | Puts the original file back from the backup |
+| 🌐 **English and Arabic** | Full interface in both, with RTL support |
 
-## التحميل
+## Download
 
-حمّل `phoenix-stereo.exe` من **[آخر إصدار](https://github.com/9at00/phoenix-stereo/releases/latest)**.
+Get `phoenix-stereo.exe` from the **[latest release](https://github.com/9at00/phoenix-stereo/releases/latest)**.
 
 > [!TIP]
-> حط البرنامج في مجلد تقدر تكتب فيه (مثل سطح المكتب أو مجلد المستخدم) عشان يقدر يحدّث نفسه. التحديث ما يشتغل إذا كان في `Program Files`.
+> Keep the app in a folder you can write to, such as your desktop or user folder, so it can update itself. Updates don't work from `Program Files`.
 
-## الاستخدام
+## Usage
 
-1. افتح `phoenix-stereo.exe`.
-2. اختر نسخ ديسكورد اللي تبي تعدّلها، واضبط الإعدادات من تبويب **أساسي** وتبويب **متقدم**.
-3. اضغط **تعديل**، وبعدها أعد تشغيل ديسكورد.
-4. للرجوع للوضع الأصلي اضغط **استعادة**.
+1. Open `phoenix-stereo.exe`. If it opens in Arabic, press **English** at the top.
+2. Pick the Discord builds to patch, and set your options in the **Basic** and **Advanced** tabs.
+3. Press **Patch**, then restart Discord.
+4. To go back to the original, press **Restore**.
 
 > [!NOTE]
-> إذا غيّرت الإعدادات بعد ما طبّقت التعديل، اضغط **تعديل** مرة ثانية عشان تتفعّل.
-> إذا كنت تستخدم إصدار أقدم من 1.0.2، اضغط **استعادة** ثم **تعديل** بعد التحديث، لأن الإعدادات في الإصدارات القديمة ما كانت تتطبق صح.
+> If you change options after patching, press **Patch** again to apply them.
+> Coming from a version older than 1.0.2? Press **Restore**, then **Patch**, because older versions didn't apply the options correctly.
 
-### سطر الأوامر
+### Command line
 
 ```text
 phoenix-stereo.exe --status
@@ -64,65 +70,42 @@ phoenix-stereo.exe --restore [--channel ...]
 phoenix-stereo.exe --auto 0|1
 ```
 
-شغّل البرنامج بدون معاملات صحيحة عشان تشوف القائمة الكاملة.
+## How it works
 
-## كيف يشتغل
+- Looks for `discord_media_core.dll` in the `phoenix-*` folders under `%LOCALAPPDATA%\Discord*`.
+- Finds what to patch by byte signatures instead of fixed addresses, so it keeps working across Discord updates as long as the underlying code stays the same.
+- Adds a small hook before `opus_encoder_ctl`, generated from your options when you patch, and places it in unused gaps (int3) in the code section.
+- Saves the original as `discord_media_core.dll.stock.bak`, replaces the file safely, and goes back to the original if anything fails.
 
-- يدوّر على `discord_media_core.dll` داخل مجلدات `phoenix-*` في `%LOCALAPPDATA%\Discord*`.
-- يحدد أماكن التعديل عن طريق بصمات بايتات (signatures) بدل العناوين الثابتة، فيشتغل مع تحديثات ديسكورد ما دام الكود الأساسي ما تغيّر.
-- يضيف hook صغير قبل `opus_encoder_ctl` يُولَّد من إعداداتك وقت التطبيق، ويتوزّع على الفراغات الفاضية (int3) داخل قسم الكود.
-- يحفظ نسخة أصلية باسم `discord_media_core.dll.stock.bak`، ويستبدل الملف بشكل آمن، ويرجع للأصل إذا فشل أي شي.
+## Build from source
 
-## البناء من المصدر
-
-**المتطلبات:** Visual Studio 2026 (أو أحدث) مع حزمة *Desktop development with C++*.
+**Requires:** Visual Studio 2026 or later with the *Desktop development with C++* workload.
 
 ```powershell
 .\build-msvc.bat
 ```
 
-الناتج يكون في `dist\phoenix-stereo.exe`. إذا كان Visual Studio مثبت في مسار غير الافتراضي، عدّل المتغير `VS` في `build-msvc.bat`.
+The result is `dist\phoenix-stereo.exe`. If Visual Studio isn't in its default location, change the `VS` variable in `build-msvc.bat`.
 
-### هيكل المشروع
+### Project layout
 
 ```text
 src/
-  main.c        نقطة البداية وأوامر سطر الأوامر
-  ui.cpp        الواجهة (GDI+، نافذة شفافة، عربي/إنجليزي)
-  engine.c      تحليل ملف PE، البحث بالبصمات، وتوليد الـ hook
-  install.c     اكتشاف نسخ ديسكورد، النسخ الاحتياطي، والاستبدال
-  settings.c    الإعدادات في الريجستري والتطبيق التلقائي
-  update.c      التحديث الذاتي عبر GitHub Releases
-  version.h     رقم الإصدار (المصدر الوحيد)
-release.ps1     يرفع الرقم ويبني وينشر Release
+  main.c        entry point and command line
+  ui.cpp        interface (GDI+, transparent window, English/Arabic)
+  engine.c      PE parsing, signature search and hook generation
+  install.c     finding Discord installs, backup and replacement
+  settings.c    registry settings and auto patch
+  update.c      self-update from GitHub Releases
+  version.h     version number (the only place it is set)
+release.ps1     bumps the version, builds and publishes a release
 ```
 
-## إخلاء مسؤولية
+## Disclaimer
 
-هذا المشروع غير تابع لـ Discord Inc. ولا معتمد منها. تعديل ملفات العميل قد يخالف شروط خدمة ديسكورد، واستخدامه على مسؤوليتك. كل تعديل يمكن التراجع عنه بزر **استعادة**.
+This project is not affiliated with or endorsed by Discord Inc. Modifying the client may violate Discord's Terms of Service; use it at your own risk. Every patch can be undone with **Restore**.
 
 ---
-
-<a id="english"></a>
-
-<div dir="ltr">
-
-## English
-
-**Phoenix Stereo** is a tiny, portable Windows app that patches Discord's voice engine (`discord_media_core.dll`) for higher quality voice: true stereo, bitrates up to 510 kbps, and full control over the Opus encoder (complexity, bandwidth, signal type, application mode, LSB depth, FEC, packet loss, prediction), plus per-stage toggles for echo cancellation, Krisp, AGC and Windows ducking.
-
-- Detects Stable, PTB, Canary and Development installs automatically.
-- Signature-based patching, with a stock backup and one-click restore.
-- Optional auto re-patch after Discord updates.
-- Safe self-update from GitHub Releases, verified by size and SHA-256.
-- Arabic and English UI.
-
-**Download:** grab `phoenix-stereo.exe` from the [latest release](https://github.com/9at00/phoenix-stereo/releases/latest).
-**Build:** run `build-msvc.bat` with Visual Studio 2026 (C++ desktop workload) installed.
-
-*Not affiliated with or endorsed by Discord Inc. Modifying the client may violate Discord's Terms of Service; use at your own risk.*
-
-</div>
 
 <div align="center">
 
