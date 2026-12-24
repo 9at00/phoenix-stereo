@@ -70,6 +70,18 @@ phoenix-stereo.exe --restore [--channel ...]
 phoenix-stereo.exe --auto 0|1
 ```
 
+## Sunbird plugin
+
+The same stereo patch as a Sunbird plugin. It changes Discord's voice engine in memory only, so Discord's files stay as they are.
+
+1. Download [`phoenix-stereo.js`](https://raw.githubusercontent.com/9at00/phoenix-stereo/main/sunbird/phoenix-stereo.js) (right click, **Save link as**) into `%LOCALAPPDATA%\DiscordPhoenix\sunbird\plugins`.
+2. Restart Discord, turn the plugin on, and allow its native library when asked. The plugin downloads `phoenix-stereo.dll` and checks its SHA-256.
+3. Restart Discord once more. The microphone is stereo from that start on.
+
+Bitrate and raw audio are in the plugin's settings, and **Show status** tells you whether it is active. Don't use the plugin on a Discord that the app has already patched: press **Restore** in the app first.
+
+To build the library yourself, run `sunbird\build.ps1` with MinGW-w64 `gcc` on `PATH`. The result is in `dist\sunbird`.
+
 ## How it works
 
 - Looks for `discord_media_core.dll` in the `phoenix-*` folders under `%LOCALAPPDATA%\Discord*`.
@@ -98,6 +110,7 @@ src/
   settings.c    registry settings and auto patch
   update.c      self-update from GitHub Releases
   version.h     version number (the only place it is set)
+sunbird/        the Sunbird plugin, its native library and build script
 release.ps1     bumps the version, builds and publishes a release
 ```
 

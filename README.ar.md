@@ -72,6 +72,18 @@ phoenix-stereo.exe --auto 0|1
 
 شغّل البرنامج بدون معاملات صحيحة عشان تشوف القائمة الكاملة.
 
+## بلوقن Sunbird
+
+نفس تعديل الستيريو كبلوقن لـ Sunbird. يعدّل محرك الصوت في الذاكرة بس، وملفات ديسكورد تبقى مثل ما هي.
+
+1. حمّل [`phoenix-stereo.js`](https://raw.githubusercontent.com/9at00/phoenix-stereo/main/sunbird/phoenix-stereo.js) (كليك يمين ثم **Save link as**) داخل `%LOCALAPPDATA%\DiscordPhoenix\sunbird\plugins`.
+2. أعد تشغيل ديسكورد، وشغّل البلوقن، واسمح للمكتبة (native library) إذا سألك. البلوقن يحمّل `phoenix-stereo.dll` ويتحقق من SHA-256.
+3. أعد تشغيل ديسكورد مرة ثانية. من بعدها المايك يصير ستيريو.
+
+البتريت والصوت الخام (Raw audio) في إعدادات البلوقن، وزر **Show status** يقول لك إذا هو شغال. لا تستخدم البلوقن على ديسكورد معدّل بالبرنامج: اضغط **استعادة** في البرنامج أول.
+
+لو تبي تبني المكتبة بنفسك، شغّل `sunbird\build.ps1` مع وجود `gcc` من MinGW-w64 في `PATH`. الناتج في `dist\sunbird`.
+
 ## كيف يشتغل
 
 - يدوّر على `discord_media_core.dll` داخل مجلدات `phoenix-*` في `%LOCALAPPDATA%\Discord*`.
@@ -100,6 +112,7 @@ src/
   settings.c    الإعدادات في الريجستري والتطبيق التلقائي
   update.c      التحديث الذاتي عبر GitHub Releases
   version.h     رقم الإصدار (المصدر الوحيد)
+sunbird/        بلوقن Sunbird ومكتبته وسكربت البناء
 release.ps1     يرفع الرقم ويبني وينشر Release
 ```
 
